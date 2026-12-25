@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Bowling Game</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #1a1a2e;
+      color: #fff;
+      font-family: system-ui, -apple-system, sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+    h1 { font-size: 1.5rem; margin-bottom: 10px; color: #f5b700; }
+    #hud {
+      display: flex;
+      gap: 24px;
+      margin-bottom: 12px;
+      font-size: 1rem;
+      background: #16213e;
+      padding: 8px 20px;
+      border-radius: 8px;
+      border: 1px solid #0f3460;
+    }
+    canvas {
+      background: #d9a05b;
+      border-radius: 10px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+      touch-action: none;
+      cursor: crosshair;
+      max-width: 100%;
+    }
+    #info {
+      margin-top: 12px;
+      font-size: 0.9rem;
+      color: #a8b2d1;
+      text-align: center;
+    }
+    button {
+      margin-top: 12px;
+      padding: 10px 24px;
+      background: #e94560;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      font-size: 1rem;
+      cursor: pointer;
+      display: none;
+    }
+    button:hover { background: #c7324b; }
+  </style>
+</head>
+<body>
+
+  <h1>🎳 Bowling Mini</h1>
+  <div id="hud">
+    <div>Frame: <span id="frame">1</span>/10</div>
+    <div>Lemparan: <span id="roll">1</span></div>
+    <div>Skor: <span id="score">0</span></div>
+  </div>
+
+  <canvas id="game" width="360" height="580"></canvas>
+
+  <div id="info">Tarik ke belakang (atau geser mouse/jari) dari bola lalu lepas untuk melempar!</div>
+  <button id="restartBtn" onclick="resetGame()">Main Lagi</button>
+
+  <script>
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+    const frameEl = document.getElementById('frame');
+    const rollEl = document.getElementById('roll');
+    const scoreEl = document.getElementById('score');
+    const infoEl = document.getElementById('info');
+    const restartBtn = document.getElementById('restartBtn');
+
+    const LANE_LEFT = 50;
+    const LANE_RIGHT = 310;
+    const PIN_RADIUS = 10;
+    const BALL_RADIUS = 16;
+
+    let ball = { x: 180, y: 500, vx: 0, vy: 0, active: false };
+    let pins = [];
+    let isDragging = false;
+    let dragStart = { x: 0, y: 0 };
+    let dragCurrent = { x: 0, y: 0 };
+
+    let frame = 1;
+    let rollInFrame = 1;
+    let totalScore = 0;
+    let pinsStandingBeforeRoll = 10;
+    let gameOver = false;
+    let turnTimeout = null;
+
+    function createPins() {
+      pins = [];
+      const startY = 120;
+      const spacingX = 34;
+      const spacingY = 30;
+      // Susunan segitiga 4 baris (10 pin)
+      for (let row = 0; row < 4; row++) {
+        const count = row + 1;
+        const rowWidth = (count - 1) * spacingX;
+        const startX = (canvas.width - rowWidth) / 2;
+        for (let i = 0; i < count; i++) {
+          pins.push({
+            x: startX + i * spacingX,
+            y: startY - row * spacingY,
+            vx: 0,
+            vy: 0,
+            standing: true
+          });
+        }
+      }
+      pinsStandingBeforeRoll = 10;
+    }
+
+    function resetBall() {
+      ball.x = 180;
+      ball.y = 500;
+      ball.vx = 0;
+      ball.vy = 0;
+      ball.active = false;
+    }
+
+    function resetGame() {
+      frame = 1;
+      rollInFrame = 1;
+      totalScore = 0;
+      gameOver = false;
+      restartBtn.style.display = 'none';
+      infoEl.textContent = 'Tarik ke belakang dari bola lalu lepas untuk melempar!';
+      updateHUD();
+      createPins();
+      resetBall();
+    }
+
+    function updateHUD() {
+      frameEl.textContent = Math.min(frame, 10);
+      rollEl.textContent = rollInFrame;
+      scoreEl.textContent = totalScore;
+    }
+
+    function getPointerPos(e) {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return {
+        x: (clientX - rect.left) * (canvas.width / rect.width),
+        y: (clientY - rect.top) * (canvas.height / rect.height)
+      };
+    }
+
+    function onDown(e) {
+      if (ball.active || gameOver || turnTimeout) return;
+      const pos = getPointerPos(e);
+      const dist = Math.hypot(pos.x - ball.x, pos.y - ball.y);
+      if (dist < BALL_RADIUS + 35) {
+        isDragging = true;
+        dragStart = pos;
+        dragCurrent = pos;
+      }
+    }
+
+    function onMove(e) {
+      if (!isDragging) return;
+      e.preventDefault();
+      dragCurrent = getPointerPos(e);
+    }
+
+    function onUp() {
+      if (!isDragging) return;
+      isDragging = false;
+      const dx = dragStart.x - dragCurrent.x;
+      const dy = dragStart.y - dragCurrent.y;
+      const power = Math.hypot(dx, dy);
+
+      if (power > 15 && dy < -5) {
+        ball.vx = Math.max(-6, Math.min(6, dx * 0.12));
+        ball.vy = Math.max(-16, Math.min(-6, dy * 0.15));
+        ball.active = true;
+        turnTimeout = setTimeout(finishRoll, 2600);
+      }
+    }
+
+    canvas.addEventListener('mousedown', onDown);
+    canvas.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    canvas.addEventListener('touchstart', onDown, { passive: false });
+    canvas.addEventListener('touchmove', onMove, { passive: false });
+    window.addEventListener('touchend', onUp);
+
+    function finishRoll() {
+      turnTimeout = null;
+      const standingNow = pins.filter(p => p.standing).length;
+      const knocked = pinsStandingBeforeRoll - standingNow;
+      totalScore += knocked;
+
+      if (rollInFrame === 1 && standingNow === 0) {
+        totalScore += 5; // Bonus Strike sederhana
+        infoEl.textContent = '🔥 STRIKE! (+5 bonus)';
+        nextFrame();
+      } else if (rollInFrame === 2 && standingNow === 0) {
+        totalScore += 2; // Bonus Spare sederhana
+        infoEl.textContent = '✨ SPARE! (+2 bonus)';
+        nextFrame();
+      } else if (rollInFrame === 1) {
+        infoEl.textContent = `Jatuh ${knocked} pin. Lemparan kedua!`;
+        rollInFrame = 2;
+        pinsStandingBeforeRoll = standingNow;
+        resetBall();
+      } else {
+        infoEl.textContent = `Jatuh ${knocked} pin.`;
+        nextFrame();
+      }
+      updateHUD();
+    }
+
+    function nextFrame() {
+      if (frame >= 10) {
+        gameOver = true;
+        infoEl.textContent = `Permainan Selesai! Skor Akhir: ${totalScore}`;
+        restartBtn.style.display = 'inline-block';
+        resetBall();
+        return;
+      }
+      frame++;
+      rollInFrame = 1;
+      createPins();
+      resetBall();
+    }
+
+    function update() {
+      // Gerakan bola
+      if (ball.active) {
+        ball.x += ball.vx;
+        ball.y += ball.vy;
+        ball.vx *= 0.995;
+        ball.vy *= 0.996;
+
+        // Masuk selokan (gutter)
+        if (ball.x < LANE_LEFT + BALL_RADIUS / 2 || ball.x > LANE_RIGHT - BALL_RADIUS / 2) {
+          ball.vx = 0;
+        }
+
+        // Cek tabrakan bola ke pin
+        for (const p of pins) {
+          if (!p.standing) continue;
+          const dx = p.x - ball.x;
+          const dy = p.y - ball.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist < BALL_RADIUS + PIN_RADIUS) {
+            p.standing = false;
+            const angle = Math.atan2(dy, dx);
+            const speed = Math.hypot(ball.vx, ball.vy);
+            p.vx = Math.cos(angle) * speed * 0.9 + (Math.random() - 0.5) * 2;
+            p.vy = Math.sin(angle) * speed * 0.9;
+            ball.vx *= 0.9;
+            ball.vy *= 0.92;
+          }
+        }
+
+        // Jika bola keluar atas atau hampir berhenti
+        if (ball.y < -30 || Math.hypot(ball.vx, ball.vy) < 0.3) {
+          ball.active = false;
+          if (turnTimeout) {
+            clearTimeout(turnTimeout);
+            turnTimeout = setTimeout(finishRoll, 500);
+          }
+        }
+      }
+
+      // Gerakan pin yang jatuh (termasuk efek domino pin ke pin)
+      for (const p of pins) {
+        if (!p.standing) {
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vx *= 0.96;
+          p.vy *= 0.96;
+
+          for (const other of pins) {
+            if (!other.standing || other === p) continue;
+            const dx = other.x - p.x;
+            const dy = other.y - p.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < PIN_RADIUS * 2.2) {
+              other.standing = false;
+              const angle = Math.atan2(dy, dx);
+              other.vx = Math.cos(angle) * 5;
+              other.vy = Math.sin(angle) * 5;
+            }
+          }
+        }
+      }
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      // Selokan kiri & kanan (gutter)
+      ctx.fillStyle = '#333';
+      ctx.fillRect(0, 0, LANE_LEFT, canvas.height);
+      ctx.fillRect(LANE_RIGHT, 0, canvas.width - LANE_RIGHT, canvas.height);
+
+      // Garis papan lintasan
+      ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+      for (let x = LANE_LEFT + 20; x < LANE_RIGHT; x += 20) {
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+        ctx.stroke();
+      }
+
+      // Garis foul
+      ctx.strokeStyle = '#e94560';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(LANE_LEFT, 470);
+      ctx.lineTo(LANE_RIGHT, 470);
+      ctx.stroke();
+      ctx.lineWidth = 1;
+
+      // Gambar panah bidikan saat drag
+      if (isDragging) {
+        const dx = dragStart.x - dragCurrent.x;
+        const dy = dragStart.y - dragCurrent.y;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(ball.x, ball.y);
+        ctx.lineTo(ball.x + dx * 1.2, ball.y + dy * 1.2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.lineWidth = 1;
+      }
+
+      // Gambar pin
+      for (const p of pins) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.globalAlpha = p.standing ? 1 : 0.35;
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.arc(0, 0, PIN_RADIUS, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#e94560';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#e94560';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Gambar bola
+      ctx.fillStyle = '#0f3460';
+      ctx.beginPath();
+      ctx.arc(ball.x, ball.y, BALL_RADIUS, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#1f509a';
+      ctx.beginPath();
+      ctx.arc(ball.x - 4, ball.y - 4, 5, 0, Math.PI * 2);
+      ctx.fill();
+      // Lubang jari
+      ctx.fillStyle = '#071933';
+      ctx.beginPath();
+      ctx.arc(ball.x + 3, ball.y - 4, 2, 0, Math.PI * 2);
+      ctx.arc(ball.x - 2, ball.y - 6, 2, 0, Math.PI * 2);
+      ctx.arc(ball.x + 1, ball.y + 1, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    function loop() {
+      update();
+      draw();
+      requestAnimationFrame(loop);
+    }
+
+    createPins();
+    loop();
+  </script>
+</body>
+</html>
